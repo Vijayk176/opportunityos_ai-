@@ -87,7 +87,7 @@ export function DocumentsManager({ initial, opportunities }: Props) {
         )}
       </Card>
 
-      <Card className="gap-3 overflow-x-auto">
+      <Card className="relative gap-3 overflow-x-auto">
         <CardHeader>
           <CardTitle>All documents ({rows.length})</CardTitle>
           <CardDescription>Only approved documents are searched by the assistant or downloadable by students.</CardDescription>

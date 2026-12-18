@@ -106,7 +106,14 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    /* Scrolling only: no pinch or double-tap zoom on touch screens. */
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   body {
     @apply bg-background text-foreground;
+    overflow-x: clip;
   }
 }
