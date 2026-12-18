@@ -1,0 +1,113 @@
+# Continuous integration: every push and pull request is checked automatically on GitHub's servers.
+# Free: GitHub Actions minutes are included with every account (private repositories have a monthly quota).
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch: # "Run workflow" button on the Actions tab
+
+permissions:
+  contents: read # this workflow only reads the code
+
+concurrency: # a newer push to the same branch cancels the older, still-running check
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests (PostgreSQL 17 + pgvector)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db: # a throw-away database that exists only for this run
+        image: pgvector/pgvector:0.8.7-pg17
+        env:
+          POSTGRES_DB: opportunityos
+          POSTGRES_USER: opportunityos
+          POSTGRES_PASSWORD: ci-only-throwaway-password
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U opportunityos -d opportunityos"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      POSTGRES_DB: opportunityos
+      POSTGRES_USER: opportunityos
+      POSTGRES_PASSWORD: ci-only-throwaway-password
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5433"
+      EMBEDDING_PROVIDER: hashing # no 90 MB model download in CI; the tests use the hashing provider anyway
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Create a random signing key for this run only (never stored)
+        run: echo "JWT_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
+      - name: Apply migrations
+        run: alembic upgrade head
+      - name: Check migrations can be undone and re-applied
+        run: |
+          alembic downgrade base
+          alembic upgrade head
+      - name: Load seed data
+        run: python -m app.seed
+      - name: Run tests with coverage
+        run: pytest -q --cov=app --cov-report=term --cov-report=xml
+      - name: Scan dependencies for known vulnerabilities
+        run: pip-audit -r requirements-dev.txt
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+          if-no-files-found: ignore
+
+  frontend:
+    name: Frontend lint, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies exactly as locked
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Production build (includes the TypeScript type check)
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Scan runtime dependencies for known vulnerabilities
+        run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [backend, frontend] # only spend time building images when the tests pass
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use the example settings (the images contain no secrets)
+        run: cp .env.example .env
+      - name: Build the backend and frontend images
+        run: docker compose --profile full build

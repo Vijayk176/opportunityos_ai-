@@ -1,0 +1,76 @@
+# OpportunityOS AI — local services
+#
+#   docker compose up -d                          database only (for development: run the API and website yourself)
+#   docker compose --profile full up -d --build   database + API + website, all in Docker
+#   docker compose --profile full down            stop everything (your data stays in the named volume)
+#
+# Every value comes from the root .env file (copy .env.example). Nothing secret is written here.
+name: opportunityos
+
+services:
+  db:
+    # pgvector 0.8.7 on PostgreSQL 17 (pinned so everyone gets the same version)
+    image: pgvector/pgvector:0.8.7-pg17
+    container_name: opportunityos-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      # host_port:container_port. Host side comes from .env (default 5433)
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      # Named volume = data survives `docker compose down` and container re-creation
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    profiles: ["full"]
+    build: ./backend
+    image: opportunityos-backend
+    container_name: opportunityos-backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Inside Docker the API reaches the database by its service name on the CONTAINER port 5432,
+      # not on localhost:5433 like your own PC does. These override the values from .env.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      UPLOAD_DIR: /data/uploads/documents
+      MODEL_CACHE_DIR: /data/models_cache
+      CORS_ORIGINS: '["http://localhost:3000"]'
+    depends_on:
+      db:
+        condition: service_healthy # start only after PostgreSQL accepts connections
+    ports:
+      - "8000:8000"
+    volumes:
+      # The same folders your PC already uses, so uploaded PDFs and the 90 MB model are shared, not copied
+      - ./uploads/documents:/data/uploads/documents
+      - ./models_cache:/data/models_cache
+
+  frontend:
+    profiles: ["full"]
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000 # the BROWSER calls the API through the published port
+    image: opportunityos-frontend
+    container_name: opportunityos-frontend
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_URL: http://backend:8000 # server-side rendering calls the API inside the Docker network
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+    name: opportunityos_pgdata

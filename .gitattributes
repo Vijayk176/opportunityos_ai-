@@ -1,0 +1,15 @@
+# Store text files with LF in the repository
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files: never touch
+*.png binary
+*.jpg binary
+*.pdf binary
+*.ico binary
+# Shell scripts run inside Linux containers: always LF, even on Windows
+*.sh text eol=lf
